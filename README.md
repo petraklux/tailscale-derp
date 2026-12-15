@@ -1,5 +1,5 @@
-# tailscale-derper
-自动生成Tailscale Derper 镜像（纯IP无需域名）并上传到Docker Hub
+# tailscale-derp
+自动生成Tailscale Derp 镜像（纯IP无需域名）并上传到Docker Hub
 
 • 版本跟踪：每周一凌晨 4 点（北京时间）查询官方最新正式版。该版本已发布过就跳过，需要重建时勾选 force。
 
