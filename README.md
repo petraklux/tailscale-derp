@@ -1,6 +1,6 @@
-直接用 (https://github.com/tailscale/tailscale/pull/15208)  官方的 IP 自签证书功能，自动生成Tailscale Derp 镜像（纯IP无需域名）并上传到Docker Hub
+直接用 (https://github.com/tailscale/tailscale/pull/15208) 官方的IP自签证书功能，自动生成Tailscale Derp 镜像（纯IP无需域名）并上传到Docker Hub。
 
-• 版本跟踪：每周一凌晨 4 点（北京时间）查询官方最新正式版。该版本已发布过就跳过，需要重建时勾选 force。
+• 版本跟踪：每周一定时查询官方最新正式版。该版本已发布过就跳过，需要重建时勾选 force。
 
 • 版本标签：推送 latest 和官方版本号（如 v1.x.y），两者都包含 amd64 和 arm64。
 
