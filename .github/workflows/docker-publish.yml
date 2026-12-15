@@ -71,9 +71,9 @@ jobs:
             grep -qF "${V#v}" <<<"$out"
 
             # 3. 能启动并响应 HTTPS
-            docker run -d --name t --platform linux/$ARCH -e DERP_IP=127.0.0.1 -e VERIFY_CLIENTS=false -p 36666:36666 test:$ARCH
-            curl -kfsS --retry 30 --retry-delay 2 --retry-all-errors https://127.0.0.1:36666/ >/dev/null || { docker logs t; exit 1; }
-            docker rm -f t
+            docker run -d --name derp-test --platform linux/$ARCH -e DERP_IP=127.0.0.1 -e VERIFY_CLIENTS=false -p 36666:36666 test:$ARCH
+            curl -kfsS --retry 30 --retry-delay 2 --retry-all-errors https://127.0.0.1:36666/ >/dev/null || { docker logs derp-test; exit 1; }
+            docker rm -f derp-test
           done
 
       - name: 推送多架构镜像
