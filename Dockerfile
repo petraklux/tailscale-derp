@@ -3,7 +3,8 @@ ARG TARGETOS TARGETARCH
 ARG DERPER_VERSION=latest
 ENV GOTOOLCHAIN=auto
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
-    go install tailscale.com/cmd/derper@${DERPER_VERSION} && \
+    go install -ldflags "-X tailscale.com/version.shortStamp=${DERPER_VERSION#v} -X tailscale.com/version.longStamp=${DERPER_VERSION#v}" \
+      tailscale.com/cmd/derper@${DERPER_VERSION} && \
     cp "$(find /go/bin -type f -name derper)" /derper
 
 FROM alpine:latest
