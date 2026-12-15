@@ -2,29 +2,121 @@ name: Build DERP image
 
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths: [Dockerfile, .github/workflows/docker-publish.yml]
+    inputs:
+      force:
+        description: 即使版本未变也重新构建
+        type: boolean
+        default: false
   schedule:
     - cron: "0 20 * * 0"   # 北京时间每周一 04:00
+
+permissions:
+  contents: write
+
+concurrency:
+  group: derp-publish
 
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      IMAGE: ${{ secrets.DOCKERHUB_USERNAME }}/tailscale-derp
     steps:
       - uses: actions/checkout@v4
-      - uses: docker/setup-qemu-action@v3
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
+
+      - name: 检查官方版本
+        id: ver
+        run: |
+          V=$(gh api repos/tailscale/tailscale/releases/latest --jq .tag_name)
+          [[ "$V" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "版本号异常: $V"; exit 1; }
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          # 发布记录在最后一步创建，存在即代表该版本已成功发布
+          if [[ "${{ inputs.force }}" != "true" ]] && gh release view "derp-$V" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "build=false" >> "$GITHUB_OUTPUT"
+            echo "$V 已发布，跳过" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - if: steps.ver.outputs.build == 'true'
+        uses: docker/setup-qemu-action@v3
+      - if: steps.ver.outputs.build == 'true'
+        uses: docker/setup-buildx-action@v3
+      - if: steps.ver.outputs.build == 'true'
+        uses: docker/login-action@v3
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
-      - uses: docker/build-push-action@v6
+
+      - name: 构建并测试两种架构
+        if: steps.ver.outputs.build == 'true'
+        env:
+          V: ${{ steps.ver.outputs.version }}
+        run: |
+          set -euo pipefail
+          for ARCH in amd64 arm64; do
+            docker buildx build --platform linux/$ARCH --build-arg DERPER_VERSION=$V --load -t test:$ARCH .
+
+            # 1. 二进制内记录的模块版本和架构
+            id=$(docker create test:$ARCH)
+            docker cp "$id:/usr/local/bin/derper" ./derper-$ARCH
+            docker rm "$id"
+            info=$(docker run --rm -v "$PWD:/w" golang:alpine go version -m /w/derper-$ARCH)
+            awk -v v="$V" '$1=="mod" && $2=="tailscale.com" && $3==v {ok=1} END {exit !ok}' <<<"$info"
+            grep -q "GOARCH=$ARCH" <<<"$info"
+
+            # 2. 能运行且版本正确
+            out=$(docker run --rm --platform linux/$ARCH test:$ARCH derper -version 2>&1)
+            grep -qF "${V#v}" <<<"$out"
+
+            # 3. 能启动并响应 HTTPS
+            docker run -d --name t --platform linux/$ARCH -e DERP_IP=127.0.0.1 -e VERIFY_CLIENTS=false -p 36666:36666 test:$ARCH
+            curl -kfsS --retry 30 --retry-delay 2 --retry-all-errors https://127.0.0.1:36666/ >/dev/null || { docker logs t; exit 1; }
+            docker rm -f t
+          done
+
+      - name: 推送多架构镜像
+        id: push
+        if: steps.ver.outputs.build == 'true'
+        uses: docker/build-push-action@v6
         with:
           context: .
           platforms: linux/amd64,linux/arm64
+          build-args: DERPER_VERSION=${{ steps.ver.outputs.version }}
           push: true
-          no-cache: true
           tags: |
-            ${{ secrets.DOCKERHUB_USERNAME }}/tailscale-derp:latest
-            ${{ secrets.DOCKERHUB_USERNAME }}/tailscale-derp:${{ github.run_number }}
+            ${{ env.IMAGE }}:latest
+            ${{ env.IMAGE }}:${{ steps.ver.outputs.version }}
+
+      - name: 生成构建记录和变更日志
+        if: steps.ver.outputs.build == 'true'
+        env:
+          V: ${{ steps.ver.outputs.version }}
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          set -euo pipefail
+          PREV=$(gh release list -R "$GITHUB_REPOSITORY" --limit 20 --json tagName \
+            --jq "[.[].tagName | select(startswith(\"derp-\") and . != \"derp-$V\")][0] // \"\"")
+          PREV=${PREV#derp-}
+          {
+            echo "## 构建记录"
+            echo "- 版本：$V（上次：${PREV:-无}）"
+            echo "- 镜像：tailscale-derp:$V 和 latest"
+            echo "- 摘要：\`$DIGEST\`"
+            echo "- 架构：linux/amd64、linux/arm64（均通过版本和启动测试）"
+            echo "- 时间：$(TZ=Asia/Shanghai date '+%F %T')（北京时间）"
+            echo "- 提交：$GITHUB_SHA"
+            echo "- 日志：$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            echo
+            echo "## 官方变更日志"
+            [[ -n "$PREV" && "$PREV" != "$V" ]] && echo "[与上次版本的完整对比](https://github.com/tailscale/tailscale/compare/$PREV...$V)"
+            echo
+            gh api repos/tailscale/tailscale/releases/tags/$V --jq '.body // ""'
+          } > notes.md
+          if gh release view "derp-$V" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release edit "derp-$V" -R "$GITHUB_REPOSITORY" --notes-file notes.md
+          else
+            gh release create "derp-$V" -R "$GITHUB_REPOSITORY" --title "DERP $V" --notes-file notes.md
+          fi
+          cat notes.md >> "$GITHUB_STEP_SUMMARY"
