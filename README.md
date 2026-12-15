@@ -1,4 +1,4 @@
-直接用 (https://github.com/tailscale/tailscale/pull/15208) 官方的IP自签证书功能，自动生成Tailscale Derp 镜像（纯IP无需域名）并上传到Docker Hub(https://hub.docker.com/r/petraklux/tailscale-derp)。
+直接用 (https://github.com/tailscale/tailscale/pull/15208) 官方的IP自签证书功能，自动生成Tailscale Derp 镜像（纯IP无需域名）并上传到Docker Hub(https://hub.docker.com/r/petraklux/tailscale-derp) 。
 
 • 版本跟踪：每周一定时查询官方最新正式版。该版本已发布过就跳过，需要重建时勾选 force。
 
